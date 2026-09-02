@@ -348,6 +348,7 @@ button, input, select { font: inherit; color: inherit; }
   var CAT_VAR = { "食材": "food", "外食": "dining", "洋服": "clothes", "雑貨": "goods", "事務": "office", "その他": "other" };
   var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
   var SHEET_TITLE = "レシート家計簿";
+  var SHARE_WITH_EMAIL = "emamochizuki@gmail.com";
 
   var els = {};
   ["prevMonth","nextMonth","monthLabel","monthTotal","monthCount","categoryBreakdown",
@@ -705,10 +706,13 @@ button, input, select { font: inherit; color: inherit; }
       var payload = (result && result.payload) || {};
       var newId = payload.id || payload.fileId;
       var viewUrl = payload.viewUrl || payload.webViewLink || (newId ? "https://docs.google.com/spreadsheets/d/" + newId + "/edit" : null);
-      var afterCreate = prevFileId
+      var shareStep = newId
+        ? mcp.callTool("Google Drive", "share_file", { fileId: newId, emailAddress: SHARE_WITH_EMAIL, role: "writer" }).catch(function () {})
+        : Promise.resolve();
+      var trashStep = prevFileId
         ? mcp.callTool("Google Drive", "trash_file", { fileId: prevFileId }).catch(function () {})
         : Promise.resolve();
-      return afterCreate.then(function () {
+      return Promise.all([shareStep, trashStep]).then(function () {
         return store.setSync({ fileId: newId || null, viewUrl: viewUrl, syncedAt: Date.now(), count: rows.length });
       });
     }).then(function () {
