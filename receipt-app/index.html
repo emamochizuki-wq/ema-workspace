@@ -97,6 +97,19 @@ button, input, select { font: inherit; color: inherit; }
 .month-nav button:hover { border-color: var(--accent); color: var(--accent); }
 .month-nav span { min-width: 6.4em; text-align: center; }
 
+.sync-banner {
+  display: flex; align-items: center; gap: 9px; background: var(--accent-soft); color: var(--accent-soft-ink);
+  border-radius: 999px; padding: 9px 16px; font-size: 0.8rem; font-weight: 600;
+}
+.sync-banner.is-error { background: var(--warn-soft); color: var(--warn); }
+.sync-banner-icon { flex: none; font-size: 0.95rem; }
+.sync-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-banner-link, .sync-banner-retry {
+  flex: none; font-weight: 700; color: inherit; text-decoration: none; border: none; background: transparent;
+  cursor: pointer; padding: 2px 4px; font-size: 0.8rem;
+}
+.sync-banner-link:hover, .sync-banner-retry:hover { text-decoration: underline; }
+
 .card { background: var(--card); border-radius: var(--radius-lg); border: 1px solid var(--line); box-shadow: var(--shadow); }
 
 .summary-card { padding: 22px 22px 18px; position: relative; overflow: hidden; }
@@ -204,7 +217,6 @@ button, input, select { font: inherit; color: inherit; }
 .export-card h2 { font-size: 1.02rem; }
 .export-note { font-size: 0.8rem; color: var(--ink-soft); margin: 6px 0 14px; }
 .export-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.sync-status { font-size: 0.78rem; color: var(--ink-faint); margin: 12px 0 0; min-height: 1.1em; }
 
 .foot-note { text-align: center; padding: 4px 10px 0; }
 .foot-note p { font-size: 0.72rem; color: var(--ink-faint); max-width: 46em; margin: 0 auto; }
@@ -242,6 +254,13 @@ button, input, select { font: inherit; color: inherit; }
       <button type="button" id="nextMonth" aria-label="次の月">›</button>
     </div>
   </header>
+
+  <section class="sync-banner" id="syncBanner" aria-label="Googleスプレッドシートの同期状況" hidden>
+    <span class="sync-banner-icon" aria-hidden="true">🔗</span>
+    <span class="sync-banner-text" id="syncBannerText">-</span>
+    <a id="syncBannerLink" class="sync-banner-link" href="#" target="_blank" rel="noopener" hidden>開く ↗</a>
+    <button type="button" id="syncBannerRetry" class="sync-banner-retry" hidden>再試行</button>
+  </section>
 
   <section class="card summary-card" aria-label="今月のまとめ">
     <div class="summary-total">
@@ -306,13 +325,11 @@ button, input, select { font: inherit; color: inherit; }
 
   <section class="card export-card" aria-label="データの書き出し">
     <h2>データの書き出し</h2>
-    <p class="export-note">全期間のデータが対象です（サンプルの記録は含みません）。</p>
+    <p class="export-note">保存すると自動でGoogleスプレッドシートに反映されます(同期先は画面上部に表示されます)。Excel保存は全期間のデータが対象です（サンプルの記録は含みません）。</p>
     <div class="export-actions">
       <button type="button" id="exportXlsxBtn" class="btn-secondary" hidden>Excelファイル(.xlsx)を保存</button>
-      <button type="button" id="syncSheetBtn" class="btn-secondary" hidden>Googleスプレッドシートに同期</button>
-      <a id="openSheetLink" class="btn-ghost" href="#" target="_blank" rel="noopener" hidden>スプレッドシートを開く ↗</a>
+      <button type="button" id="syncSheetBtn" class="btn-secondary" hidden>今すぐ同期する</button>
     </div>
-    <p class="sync-status" id="syncStatus"></p>
   </section>
 
   <footer class="foot-note">
@@ -336,7 +353,7 @@ button, input, select { font: inherit; color: inherit; }
   ["prevMonth","nextMonth","monthLabel","monthTotal","monthCount","categoryBreakdown",
    "entryCardTab","photoBtnLabel","photoInput","photoStatus","entryForm","fieldDate","fieldPrice",
    "fieldItem","fieldPlace","fieldCategory","cancelEdit","saveBtn","listTitle","entryList","emptyState",
-   "exportXlsxBtn","syncSheetBtn","openSheetLink","syncStatus","toast"
+   "exportXlsxBtn","syncSheetBtn","toast","syncBanner","syncBannerText","syncBannerLink","syncBannerRetry"
   ].forEach(function (id) { els[id] = document.getElementById(id); });
 
   var todayIso = function () {
@@ -489,7 +506,7 @@ button, input, select { font: inherit; color: inherit; }
   function handleDeleteClick(btn, id) {
     if (btn.classList.contains("armed")) {
       clearTimeout(armedDeleteTimer);
-      store.remove(id).then(function () { toastMsg("削除しました。"); });
+      store.remove(id).then(function () { toastMsg("削除しました。"); scheduleSync(); });
       return;
     }
     document.querySelectorAll(".entry-del.armed").forEach(function (b) { b.classList.remove("armed"); b.textContent = "✕"; });
@@ -498,15 +515,37 @@ button, input, select { font: inherit; color: inherit; }
     armedDeleteTimer = setTimeout(function () { btn.classList.remove("armed"); btn.textContent = "✕"; }, 3500);
   }
 
+  var syncState = "idle"; // idle | syncing | error
+  var syncErrorMsg = "";
+
   function renderSyncStatus() {
+    if (!mcp) { els.syncBanner.hidden = true; return; }
+    els.syncBanner.hidden = false;
+    els.syncBanner.classList.toggle("is-error", syncState === "error");
+
+    if (syncState === "syncing") {
+      els.syncBannerText.textContent = "Googleスプレッドシートに反映しています…";
+      els.syncBannerLink.hidden = true;
+      els.syncBannerRetry.hidden = true;
+      return;
+    }
+    if (syncState === "error") {
+      els.syncBannerText.textContent = syncErrorMsg || "Googleスプレッドシートへの反映に失敗しました。";
+      els.syncBannerRetry.hidden = false;
+      els.syncBannerLink.hidden = !(syncInfo && syncInfo.viewUrl);
+      if (syncInfo && syncInfo.viewUrl) els.syncBannerLink.href = syncInfo.viewUrl;
+      return;
+    }
     if (syncInfo && syncInfo.viewUrl) {
-      els.openSheetLink.hidden = false;
-      els.openSheetLink.href = syncInfo.viewUrl;
       var when = syncInfo.syncedAt ? new Date(syncInfo.syncedAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-      els.syncStatus.textContent = "最終同期: " + when + "（" + (syncInfo.count || 0) + "件）";
+      els.syncBannerText.textContent = "「" + SHEET_TITLE + "」に反映済み・" + when + "（" + (syncInfo.count || 0) + "件）";
+      els.syncBannerLink.hidden = false;
+      els.syncBannerLink.href = syncInfo.viewUrl;
+      els.syncBannerRetry.hidden = true;
     } else {
-      els.openSheetLink.hidden = true;
-      els.syncStatus.textContent = mcp ? "まだ同期していません。" : "";
+      els.syncBannerText.textContent = "保存すると自動でGoogleスプレッドシートに反映されます。";
+      els.syncBannerLink.hidden = true;
+      els.syncBannerRetry.hidden = true;
     }
   }
 
@@ -560,6 +599,7 @@ button, input, select { font: inherit; color: inherit; }
     action.then(function () {
       toastMsg(editingId ? "更新しました。" : "保存しました。");
       resetForm();
+      scheduleSync();
     }).catch(function () {
       toastMsg("保存できませんでした。もう一度お試しください。", true);
     }).finally(function () { els.saveBtn.disabled = false; });
@@ -570,11 +610,14 @@ button, input, select { font: inherit; color: inherit; }
     var file = els.photoInput.files && els.photoInput.files[0];
     els.photoInput.value = "";
     if (!file) return;
+    var previewUrl = URL.createObjectURL(file);
+
     if (!sample || !sampleImageOk) {
-      toastMsg("この環境では自動読み取りが使えません。手入力してください。", true);
+      els.photoStatus.hidden = false;
+      els.photoStatus.innerHTML = '<img src="' + previewUrl + '" alt="" /><span>この環境ではAIによる自動読み取りが使えません。写真を見ながら下のフォームに手入力してください。</span>';
+      els.entryForm.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    var previewUrl = URL.createObjectURL(file);
     els.photoStatus.hidden = false;
     els.photoStatus.innerHTML = '<img src="' + previewUrl + '" alt="" /><span class="spinner" aria-hidden="true"></span><span>読み取り中です…（10秒ほどかかります）</span>';
 
@@ -622,21 +665,36 @@ button, input, select { font: inherit; color: inherit; }
     });
   });
 
-  // ---- export: google sheets sync ----
+  // ---- google sheets sync: auto-triggered after each save/delete, plus manual retry ----
   function csvEscape(v) {
     var s = String(v == null ? "" : v);
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
-  els.syncSheetBtn.addEventListener("click", function () {
+
+  var syncDebounceTimer = null;
+  var syncInFlight = false;
+  var syncPending = false;
+
+  function scheduleSync() {
+    if (!mcp) return;
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(runSync, 1500);
+  }
+
+  function runSync() {
+    if (!mcp) return;
+    clearTimeout(syncDebounceTimer);
+    if (syncInFlight) { syncPending = true; return; }
+    syncInFlight = true;
+    syncState = "syncing";
+    renderSyncStatus();
+
     var rows = receipts.filter(function (r) { return !r.sample; }).slice().sort(function (a, b) { return (a.date || "").localeCompare(b.date || ""); });
     var lines = ["日付,購入品,購入場所,金額,カテゴリー"];
     rows.forEach(function (r) {
       lines.push([r.date || "", r.item || "", r.place || "", Number(r.price) || 0, r.category || ""].map(csvEscape).join(","));
     });
     var csv = lines.join("\n");
-
-    els.syncSheetBtn.disabled = true;
-    els.syncStatus.textContent = "同期しています…";
     var prevFileId = syncInfo && syncInfo.fileId;
 
     mcp.callTool("Google Drive", "create_file", {
@@ -654,20 +712,25 @@ button, input, select { font: inherit; color: inherit; }
         return store.setSync({ fileId: newId || null, viewUrl: viewUrl, syncedAt: Date.now(), count: rows.length });
       });
     }).then(function () {
-      toastMsg("Googleスプレッドシートに同期しました。");
+      syncState = "idle";
     }).catch(function (e) {
-      var msg = {
+      syncState = "error";
+      syncErrorMsg = {
         needs_reauth: "Google Driveの認証が切れています。claude.aiの設定 → コネクタから再接続してください。",
         server_not_connected: "Google Driveが接続されていません。claude.aiの設定 → コネクタから接続してください。",
         selection_required: "複数のGoogleアカウントがあります。どちらを使うか選んでください。",
-        blocked_by_policy: "組織のポリシーにより同期がブロックされています。"
-      }[e && e.code] || "同期に失敗しました。時間をおいて再度お試しください。";
-      toastMsg(msg, true);
+        blocked_by_policy: "組織のポリシーにより同期がブロックされています。",
+        not_granted: "Googleスプレッドシートへの反映には許可が必要です。設定を確認してください。"
+      }[e && e.code] || "Googleスプレッドシートへの反映に失敗しました。";
     }).finally(function () {
-      els.syncSheetBtn.disabled = false;
+      syncInFlight = false;
       renderSyncStatus();
+      if (syncPending) { syncPending = false; runSync(); }
     });
-  });
+  }
+
+  els.syncSheetBtn.addEventListener("click", runSync);
+  els.syncBannerRetry.addEventListener("click", runSync);
 
   // ---- boot ----
   resetForm();
@@ -687,12 +750,7 @@ button, input, select { font: inherit; color: inherit; }
       store.subscribe(function (list) { receipts = list; render(); });
 
       if (sample) {
-        sample.limits().then(function (lim) {
-          sampleImageOk = !!lim.images;
-          els.photoBtnLabel.style.display = sampleImageOk ? "" : "none";
-        }).catch(function () { els.photoBtnLabel.style.display = "none"; });
-      } else {
-        els.photoBtnLabel.style.display = "none";
+        sample.limits().then(function (lim) { sampleImageOk = !!lim.images; }).catch(function () { sampleImageOk = false; });
       }
 
       els.exportXlsxBtn.hidden = !downloads;
