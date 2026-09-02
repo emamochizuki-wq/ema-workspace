@@ -265,7 +265,7 @@ button, input, select { font: inherit; color: inherit; }
   <section class="card summary-card" aria-label="今月のまとめ">
     <div class="summary-total">
       <span class="summary-total-label">今月の合計</span>
-      <span class="summary-total-value num digitface" id="monthTotal">¥0</span>
+      <span class="summary-total-value num digitface" id="monthTotal">€0</span>
       <span class="summary-total-count" id="monthCount">0件の記録</span>
     </div>
     <ul class="category-breakdown" id="categoryBreakdown"></ul>
@@ -287,8 +287,8 @@ button, input, select { font: inherit; color: inherit; }
       <label>日付
         <input type="date" id="fieldDate" required />
       </label>
-      <label>金額（円）
-        <input type="number" id="fieldPrice" required min="0" step="1" inputmode="numeric" placeholder="例：1280" />
+      <label>金額（€）
+        <input type="number" id="fieldPrice" required min="0" step="0.01" inputmode="decimal" placeholder="例：12.50" />
       </label>
       <label class="field-item">購入品
         <input type="text" id="fieldItem" required placeholder="例：牛乳、パンなど" />
@@ -361,9 +361,9 @@ button, input, select { font: inherit; color: inherit; }
     return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
   };
   function pad(n) { return n < 10 ? "0" + n : "" + n; }
-  function yen(n) {
-    var v = Math.round(Number(n) || 0);
-    return "¥" + v.toLocaleString("ja-JP");
+  function formatCurrency(n) {
+    var v = Number(n) || 0;
+    return "€" + v.toLocaleString("ja-JP", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   function toastMsg(text, isWarn) {
     els.toast.textContent = text;
@@ -461,7 +461,7 @@ button, input, select { font: inherit; color: inherit; }
 
     var real = monthList.filter(function (r) { return !r.sample; });
     var total = real.reduce(function (s, r) { return s + (Number(r.price) || 0); }, 0);
-    els.monthTotal.textContent = yen(total);
+    els.monthTotal.textContent = formatCurrency(total);
     els.monthCount.textContent = real.length + "件の記録" + (monthList.length > real.length ? "（＋サンプル" + (monthList.length - real.length) + "件）" : "");
 
     var byCat = {};
@@ -470,7 +470,7 @@ button, input, select { font: inherit; color: inherit; }
     var anySpend = real.length > 0;
     els.categoryBreakdown.innerHTML = anySpend
       ? CATEGORIES.filter(function (c) { return byCat[c] > 0; }).sort(function (a, b) { return byCat[b] - byCat[a]; }).map(function (c) {
-          return '<li><span class="cat-name"><span class="cat-dot" style="background:var(--cat-' + CAT_VAR[c] + ')"></span>' + c + '</span><span class="cat-amt num">' + yen(byCat[c]) + "</span></li>";
+          return '<li><span class="cat-name"><span class="cat-dot" style="background:var(--cat-' + CAT_VAR[c] + ')"></span>' + c + '</span><span class="cat-amt num">' + formatCurrency(byCat[c]) + "</span></li>";
         }).join("")
       : '<li class="cat-empty">この月の記録はまだありません</li>';
 
@@ -486,7 +486,7 @@ button, input, select { font: inherit; color: inherit; }
         '<div class="entry-day"><span class="d num">' + dayNum + '</span><span class="w">' + wd + '曜</span></div>' +
         '<div class="entry-main"><span class="entry-item"></span>' +
           '<span class="entry-meta"><span class="cat-chip" style="background:var(--cat-' + (CAT_VAR[r.category] || "other") + '-soft);color:var(--cat-' + (CAT_VAR[r.category] || "other") + ')">' + (r.category || "その他") + '</span><span class="entry-place"></span>' + (r.sample ? '<span class="sample-chip">サンプル</span>' : '') + '</span></div>' +
-        '<div class="entry-price num">' + yen(r.price) + '</div>' +
+        '<div class="entry-price num">' + formatCurrency(r.price) + '</div>' +
         '<button type="button" class="entry-del" data-id="' + r.id + '" aria-label="削除">✕</button>';
       li.querySelector(".entry-item").textContent = r.item || "(名称未設定)";
       li.querySelector(".entry-place").textContent = r.place || "";
@@ -629,7 +629,7 @@ button, input, select { font: inherit; color: inherit; }
         if (data.date && /^\d{4}-\d{2}-\d{2}$/.test(data.date)) els.fieldDate.value = data.date;
         if (data.item) els.fieldItem.value = String(data.item).slice(0, 80);
         if (data.place) els.fieldPlace.value = String(data.place).slice(0, 80);
-        if (data.price != null && !isNaN(Number(data.price))) els.fieldPrice.value = Math.round(Number(data.price));
+        if (data.price != null && !isNaN(Number(data.price))) els.fieldPrice.value = Math.round(Number(data.price) * 100) / 100;
         if (CATEGORIES.indexOf(data.category) !== -1) els.fieldCategory.value = data.category;
       }
       els.photoStatus.innerHTML = '<img src="' + previewUrl + '" alt="" /><span>読み取り結果を反映しました。内容を確認して保存してください。</span>';
@@ -649,7 +649,7 @@ button, input, select { font: inherit; color: inherit; }
   // ---- export: xlsx ----
   els.exportXlsxBtn.addEventListener("click", function () {
     var rows = receipts.filter(function (r) { return !r.sample; }).slice().sort(function (a, b) { return (a.date || "").localeCompare(b.date || ""); });
-    var aoa = [["日付", "購入品", "購入場所", "金額", "カテゴリー"]];
+    var aoa = [["日付", "購入品", "購入場所", "金額（€）", "カテゴリー"]];
     rows.forEach(function (r) { aoa.push([r.date || "", r.item || "", r.place || "", Number(r.price) || 0, r.category || ""]); });
     var ws = XLSX.utils.aoa_to_sheet(aoa);
     ws["!cols"] = [{ wch: 11 }, { wch: 22 }, { wch: 18 }, { wch: 10 }, { wch: 8 }];
@@ -690,7 +690,7 @@ button, input, select { font: inherit; color: inherit; }
     renderSyncStatus();
 
     var rows = receipts.filter(function (r) { return !r.sample; }).slice().sort(function (a, b) { return (a.date || "").localeCompare(b.date || ""); });
-    var lines = ["日付,購入品,購入場所,金額,カテゴリー"];
+    var lines = ["日付,購入品,購入場所,金額（€）,カテゴリー"];
     rows.forEach(function (r) {
       lines.push([r.date || "", r.item || "", r.place || "", Number(r.price) || 0, r.category || ""].map(csvEscape).join(","));
     });
