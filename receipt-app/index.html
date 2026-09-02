@@ -705,7 +705,7 @@ button, input, select { font: inherit; color: inherit; }
     }).then(function (result) {
       var payload = (result && result.payload) || {};
       var newId = payload.id || payload.fileId;
-      var viewUrl = payload.viewUrl || payload.webViewLink || (newId ? "https://docs.google.com/spreadsheets/d/" + newId + "/edit" : null);
+      var viewUrl = newId ? ("https://docs.google.com/spreadsheets/d/" + newId + "/edit") : (payload.viewUrl || payload.webViewLink || null);
       var shareStep = newId
         ? mcp.callTool("Google Drive", "share_file", { fileId: newId, emailAddress: SHARE_WITH_EMAIL, role: "writer" }).catch(function () {})
         : Promise.resolve();
